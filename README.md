@@ -4,7 +4,9 @@
 
 Pi extension that integrates Claude Code via the [Agent SDK](https://github.com/anthropics/claude-agent-sdk-typescript).
 
-> Built on [claude-agent-sdk-pi](https://github.com/prateekmedia/claude-agent-sdk-pi) by Prateek Sunal — the provider skeleton, tool name mapping, and settings loading originate from that project. This fork adds streaming, MCP tool bridging, custom pi tool bridging, session resume/persistence, context sync, thinking support, skills forwarding, and the AskClaude tool.
+> Built on [claude-agent-sdk-pi](https://github.com/prateekmedia/claude-agent-sdk-pi) by Prateek Sunal — the provider skeleton, tool name mapping, and settings loading originate from that project. The upstream [elidickinson/pi-claude-bridge](https://github.com/elidickinson/pi-claude-bridge) adds streaming, MCP tool bridging, custom pi tool bridging, session resume/persistence, context sync, thinking support, skills forwarding, and the AskClaude tool.
+>
+> **This fork ([Lennix/pi-claude-bridge](https://github.com/Lennix/pi-claude-bridge))** layers on: a custom `systemPromptFile` option for slim base prompts, a 200K context cap that matches what Max/Pro subscriptions actually serve, and exposure of CC built-in tools (WebFetch, WebSearch, LSP, Skill) inside bridge sessions. See [What this fork adds](#what-this-fork-adds).
 
 1. **Provider** — Use Opus/Sonnet/Haiku as models in pi, with all tool calls flowing through pi's TUI
 2. **AskClaude tool** — Delegate tasks or questions to Claude Code when using another provider
@@ -17,9 +19,52 @@ Uses your Claude Max/Pro subscription. I believe this is compliant with Anthropi
 
 ## Install
 
+This fork isn't published to npm. Install from source:
+
+```sh
+git clone https://github.com/Lennix/pi-claude-bridge.git
+cd pi-claude-bridge
+npm install
+pi install path:.
 ```
-pi install npm:pi-claude-bridge
+
+The upstream package is also available via `pi install npm:pi-claude-bridge`, but it won't include the fork additions below.
+
+## What this fork adds
+
+Four changes on top of upstream `0.4.0`:
+
+1. **`provider.systemPromptFile`** — point at a Markdown file used as the *base* system prompt instead of Claude Code's ~6k preset. AGENTS.md and skills still layer on top when `appendSystemPrompt: true` (default). Falls back to the preset with a warning if the file is missing. On simple tasks the prompt-side baseline drops from ~17.7k → ~6.3k cacheWrite tokens. See [Using a custom system prompt](#using-a-custom-system-prompt).
+2. **200K context cap** — `contextWindow` is clamped to 200K because Max/Pro subscriptions don't get the 1M API tier. Keeps pi's footer + compaction thresholds honest.
+3. **CC built-in tools available** — the inner claude can now invoke `WebFetch`, `WebSearch`, `LSP`, and `Skill` (file/bash ops still route through pi's MCP versions). Useful for grounded answers and code intelligence inside bridge sessions.
+4. **`bench.sh` / `edit-test.sh`** — benchmark harness for measuring the prompt-token win from `systemPromptFile`. See [Benchmarking](#benchmarking).
+
+### Using a custom system prompt
+
+Drop `lean-prompt.md` (or any prompt file you prefer) somewhere on disk, then point at it via project or global config:
+
+```json
+{
+  "provider": {
+    "systemPromptFile": "./prompts/lean.md",
+    "appendSystemPrompt": true
+  }
+}
 ```
+
+- Relative paths resolve against pi's current working directory at startup.
+- `appendSystemPrompt: true` (default) still appends pi's AGENTS.md + skills on top of your custom base. Set to `false` for a pure custom prompt with no automatic additions.
+- A bundled `lean-prompt.md` ships in the repo as a reasonable starting point — caveman-style output rules + minimum read-before-edit / parallel-tool-calls guidance.
+
+### Benchmarking
+
+`./bench.sh "your task"` runs the same task in two cwds — a baseline (CC preset) and a configured one (`.pi/claude-bridge.json` → `lean-prompt.md`) — and prints token usage extracted from the bridge log:
+
+```sh
+CLAUDE_BRIDGE_DEBUG=1 ./bench.sh "Summarize README.md in one sentence."
+```
+
+`./edit-test.sh` stress-tests the lean prompt on an edit task (file with known typos), verifying the slimmer prompt still respects read-before-write.
 
 ## Provider
 
@@ -76,6 +121,7 @@ Config: `~/.pi/agent/claude-bridge.json` (global) or `.pi/claude-bridge.json` (p
 
 `provider` (low-level SDK plumbing, most users can ignore):
 - `appendSystemPrompt` — append pi's AGENTS.md and skills (default `true`)
+- `systemPromptFile` *(fork)* — path to a Markdown file used as the base system prompt instead of CC's preset. See [Using a custom system prompt](#using-a-custom-system-prompt).
 - `settingSources` — CC filesystem settings to load; only applied when `appendSystemPrompt: false`
 - `strictMcpConfig` — block MCP servers from `~/.claude.json` / `.mcp.json` (default `true`). Cloud MCP (Gmail/Drive via claude.ai OAuth) is always blocked.
 - `pathToClaudeCodeExecutable` — path to the `claude` binary. Required on **NixOS** (and other non-FHS systems) where the SDK's bundled musl/glibc binaries can't run. Set to your Nix-installed binary, e.g. `"/home/you/.nix-profile/bin/claude"`.
